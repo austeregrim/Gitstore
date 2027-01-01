@@ -1,7 +1,7 @@
 name: gitstore
 description: "Browse, install, verify, and update apps from self-hosted Gitea servers."
 publish_to: 'none'
-version: 0.2.1+201
+version: 0.2.2+202
 
 environment:
   sdk: ^3.14.3

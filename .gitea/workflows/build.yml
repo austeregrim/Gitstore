@@ -251,12 +251,34 @@ jobs:
               except urllib.error.HTTPError as e:
                   return e.code, e.read().decode("utf-8", errors="replace")
 
+          def generate_notes(tag_name):
+              prev = subprocess.run(
+                  ["git", "describe", "--tags", "--abbrev=0", f"{tag_name}^"],
+                  capture_output=True, text=True,
+              )
+              if prev.returncode == 0 and prev.stdout.strip():
+                  rev_range = f"{prev.stdout.strip()}..HEAD"
+                  heading = f"## What's Changed (since {prev.stdout.strip()})"
+              else:
+                  rev_range = "HEAD"
+                  heading = "## Changes"
+              log_res = subprocess.run(
+                  ["git", "log", rev_range, "--no-merges", "--pretty=format:- %s (%h)"],
+                  capture_output=True, text=True,
+              )
+              lines = log_res.stdout.strip()
+              if not lines:
+                  return f"Release {tag_name}."
+              return f"{heading}\n\n{lines}\n"
+
+          notes_body = generate_notes(tag)
           tag_q = urllib.parse.quote(tag, safe="")
           status, data = req("GET", f"{api}/repos/{repo}/releases/tags/{tag_q}")
           if status == 404:
               status, data = req("POST", f"{api}/repos/{repo}/releases", {
                   "tag_name": tag,
                   "name": title,
+                  "body": notes_body,
                   "draft": False,
                   "prerelease": False,
               })
@@ -264,6 +286,8 @@ jobs:
                   sys.exit(f"Failed to create release {tag}: HTTP {status} {data}")
           elif status != 200:
               sys.exit(f"Failed to look up release {tag}: HTTP {status} {data}")
+          elif not (data.get("body") or "").strip():
+              req("PATCH", f"{api}/repos/{repo}/releases/{data['id']}", {"body": notes_body})
 
           rel_id = data["id"]
           status, assets = req("GET", f"{api}/repos/{repo}/releases/{rel_id}/assets")

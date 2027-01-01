@@ -1,3 +1,4 @@
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -24,10 +25,14 @@ class AppDetailScreen extends StatefulWidget {
 }
 
 class _AppDetailScreenState extends State<AppDetailScreen> {
+  static final _dateFormat = DateFormat.yMMMd();
+
   String? _readme;
   bool _loadingReadme = false;
   bool _readmeExpanded = false;
+  bool _releaseNotesExpanded = false;
   String? _selectedAssetName;
+  final Set<int> _expandedVersionNotes = {};
 
   CatalogEntry? _currentEntry() {
     for (final e in widget.controller.catalog) {
@@ -172,6 +177,123 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
     if (chosen != null) {
       await widget.controller.linkAndroidPackage(entry, chosen);
     }
+  }
+
+  Widget _buildReleaseNotesCard(
+    BuildContext context,
+    CatalogEntry entry,
+    GiteaRelease release,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final body = release.body.trim();
+    final isLong = body.length > 450 || body.split('\n').length > 8;
+    final dateLabel = release.publishedAt != null
+        ? _dateFormat.format(release.publishedAt!.toLocal())
+        : null;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.new_releases_outlined, size: 18, color: scheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'What\'s new in ${release.tagName}',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (release.isPrerelease) ...[
+                        const SizedBox(width: 6),
+                        const Chip(
+                          visualDensity: VisualDensity.compact,
+                          label: Text('Pre-release', style: TextStyle(fontSize: 10)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (dateLabel != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    dateLabel,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (body.isEmpty)
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'No release notes were published for this version.',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                          fontStyle: FontStyle.italic,
+                        ),
+                  ),
+                  if (release.htmlUrl.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => launchUrl(
+                        Uri.parse(release.htmlUrl),
+                        mode: LaunchMode.externalApplication,
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: const Text('Open release page'),
+                    ),
+                ],
+              )
+            else ...[
+              if (isLong && !_releaseNotesExpanded)
+                ClipRect(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: SingleChildScrollView(
+                      physics: const NeverScrollableScrollPhysics(),
+                      child: GitstoreMarkdown(data: body, entry: entry),
+                    ),
+                  ),
+                )
+              else
+                GitstoreMarkdown(data: body, entry: entry),
+              if (isLong) ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () =>
+                        setState(() => _releaseNotesExpanded = !_releaseNotesExpanded),
+                    child: Text(
+                      _releaseNotesExpanded ? 'Show less' : 'Show full release notes',
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -403,6 +525,12 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
                 ),
               ],
 
+              // Prominent What's New / Release Notes card
+              if (release != null) ...[
+                const SizedBox(height: 12),
+                _buildReleaseNotesCard(context, entry, release),
+              ],
+
               // Pre-release toggle
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -431,22 +559,6 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
                         errorBuilder: (_, _, _) => const SizedBox(width: 120),
                       ),
                     ),
-                  ),
-                ),
-              ],
-
-              // Release Notes
-              if (release != null && release.body.trim().isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Text(
-                  'What\'s new in ${release.tagName}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 8),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: GitstoreMarkdown(data: release.body, entry: entry),
                   ),
                 ),
               ],
@@ -486,33 +598,97 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
                         widget.controller.platformInfo,
                         manifest: entry.manifest,
                       );
+                      final hasNotes = rel.body.trim().isNotEmpty;
+                      final notesOpen = _expandedVersionNotes.contains(rel.id);
+                      final relDate = rel.publishedAt != null
+                          ? _dateFormat.format(rel.publishedAt!.toLocal())
+                          : null;
                       return Card(
-                        child: ListTile(
-                          title: Row(
-                            children: [
-                              Text(rel.tagName, style: const TextStyle(fontWeight: FontWeight.w600)),
-                              if (rel.isPrerelease) ...[
-                                const SizedBox(width: 6),
-                                const Chip(
-                                  visualDensity: VisualDensity.compact,
-                                  label: Text('Pre-release', style: TextStyle(fontSize: 10)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ListTile(
+                              title: Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(rel.tagName, style: const TextStyle(fontWeight: FontWeight.w600)),
+                                  if (rel.isPrerelease)
+                                    const Chip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text('Pre-release', style: TextStyle(fontSize: 10)),
+                                    ),
+                                  if (relDate != null)
+                                    Text(
+                                      relDate,
+                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                            color: scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                ],
+                              ),
+                              subtitle: Text(
+                                relMatched.isNotEmpty
+                                    ? '${relMatched.first.asset.name} (${formatBytes(relMatched.first.asset.size)})'
+                                    : 'No compatible asset for this device',
+                              ),
+                              trailing: relMatched.isNotEmpty
+                                  ? TextButton(
+                                      onPressed: isBusy
+                                          ? null
+                                          : () => _runInstall(entry, rel, relMatched.first),
+                                      child: const Text('Install'),
+                                    )
+                                  : null,
+                            ),
+                            if (hasNotes) ...[
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () {
+                                    setState(() {
+                                      if (notesOpen) {
+                                        _expandedVersionNotes.remove(rel.id);
+                                      } else {
+                                        _expandedVersionNotes.add(rel.id);
+                                      }
+                                    });
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 4),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          notesOpen
+                                              ? Icons.expand_less_rounded
+                                              : Icons.notes_rounded,
+                                          size: 16,
+                                          color: scheme.primary,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          notesOpen ? 'Hide release notes' : 'Release notes',
+                                          style: TextStyle(
+                                            color: scheme.primary,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
-                              ],
+                              ),
+                              if (notesOpen)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                                  child: GitstoreMarkdown(data: rel.body, entry: entry),
+                                ),
                             ],
-                          ),
-                          subtitle: Text(
-                            relMatched.isNotEmpty
-                                ? '${relMatched.first.asset.name} (${formatBytes(relMatched.first.asset.size)})'
-                                : 'No compatible asset for this device',
-                          ),
-                          trailing: relMatched.isNotEmpty
-                              ? TextButton(
-                                  onPressed: isBusy
-                                      ? null
-                                      : () => _runInstall(entry, rel, relMatched.first),
-                                  child: const Text('Install'),
-                                )
-                              : null,
+                          ],
                         ),
                       );
                     },

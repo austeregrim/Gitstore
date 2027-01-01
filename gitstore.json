@@ -1,7 +1,12 @@
 {
   "name": "Gitstore",
-  "summary": "Browse, install, verify, and update apps from self-hosted Gitea servers",
+  "summary": "Browse, install, verify, and update apps from self-hosted Gitea, Forgejo, GitHub, and GitLab",
   "icon": "assets/icons/gitstore_icon.png",
+  "screenshots": [
+    "docs/screenshots/explore_mobile.png",
+    "docs/screenshots/app_detail_release_notes.png",
+    "docs/screenshots/explore_desktop.png"
+  ],
   "categories": ["Utilities", "System"],
   "android": {
     "packageId": "com.austeregrim.gitstore"
