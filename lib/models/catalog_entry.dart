@@ -58,6 +58,8 @@ class CatalogEntry {
       apiBaseUrl: server.apiBaseUrl,
       repoFullName: repo.fullName,
       defaultBranch: repo.defaultBranch,
+      provider: server.provider,
+      baseUrl: server.normalizedBaseUrl,
     );
     if (fromManifest != null) return fromManifest;
     if (repo.avatarUrl.isNotEmpty) return repo.avatarUrl;
@@ -70,6 +72,8 @@ class CatalogEntry {
             apiBaseUrl: server.apiBaseUrl,
             repoFullName: repo.fullName,
             defaultBranch: repo.defaultBranch,
+            provider: server.provider,
+            baseUrl: server.normalizedBaseUrl,
           ))
       .whereType<String>()
       .toList();

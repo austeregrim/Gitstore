@@ -227,26 +227,64 @@ class StoreController extends ChangeNotifier {
       for (final server in servers) {
         final token = server.hasToken ? await secrets.readToken(server.id) : null;
         try {
-          final repos = await api.fetchRepositories(server, token: token);
-          await db.replaceCachedRepos(server.id, repos);
+          final reposEtagKey = '${server.id}::repos';
+          final reposRes = await api.fetchRepositoriesWithEtag(
+            server,
+            token: token,
+            etag: await db.getEtag(reposEtagKey),
+          );
+          final List<GiteaRepo> repos;
+          if (reposRes.notModified) {
+            repos = await db.getCachedRepos(server.id);
+          } else {
+            repos = reposRes.data ?? const [];
+            await db.replaceCachedRepos(server.id, repos);
+            if (reposRes.etag != null && reposRes.etag!.isNotEmpty) {
+              await db.saveEtag(reposEtagKey, reposRes.etag!);
+            }
+          }
+
           for (final repo in repos) {
             List<GiteaRelease> releases = const [];
             GitstoreManifest? manifest;
             try {
-              releases = await api.fetchReleases(server, repo.fullName, token: token);
-              await db.saveCachedReleases(server.id, repo.fullName, releases);
-            } catch (_) {
-              releases = await db.getCachedReleases(server.id, repo.fullName);
-            }
-            try {
-              manifest = await api.fetchManifest(
+              final relEtagKey = '${server.id}::rel::${repo.fullName}';
+              final relRes = await api.fetchReleasesWithEtag(
                 server,
                 repo.fullName,
-                repo.defaultBranch,
                 token: token,
+                etag: await db.getEtag(relEtagKey),
               );
-              await db.saveCachedManifest(server.id, repo.fullName, manifest);
-            } catch (_) {
+              if (relRes.notModified) {
+                releases = await db.getCachedReleases(server.id, repo.fullName);
+              } else {
+                releases = relRes.data ?? const [];
+                await db.saveCachedReleases(server.id, repo.fullName, releases);
+                if (relRes.etag != null && relRes.etag!.isNotEmpty) {
+                  await db.saveEtag(relEtagKey, relRes.etag!);
+                }
+              }
+            } catch (e) {
+              final msg = e.toString();
+              if (msg.contains('403') || msg.contains('429') || msg.toLowerCase().contains('rate limit')) {
+                warnings[server.id] = msg;
+              }
+              releases = await db.getCachedReleases(server.id, repo.fullName);
+            }
+
+            if (releases.isNotEmpty) {
+              try {
+                manifest = await api.fetchManifest(
+                  server,
+                  repo.fullName,
+                  repo.defaultBranch,
+                  token: token,
+                );
+                await db.saveCachedManifest(server.id, repo.fullName, manifest);
+              } catch (_) {
+                manifest = await db.getCachedManifest(server.id, repo.fullName);
+              }
+            } else {
               manifest = await db.getCachedManifest(server.id, repo.fullName);
             }
             final pre = await _getPrereleasePref(server.id, repo.fullName);

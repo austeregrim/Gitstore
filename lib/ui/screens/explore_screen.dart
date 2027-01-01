@@ -243,7 +243,7 @@ class _CatalogCard extends StatelessWidget {
                               const SizedBox(width: 3),
                             ],
                             Text(
-                              entry.server.label,
+                              '${entry.server.provider.shortLabel} · ${entry.server.label}',
                               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
                             ),
                           ],

@@ -168,7 +168,23 @@ jobs:
           set -euo pipefail
           flutter config --no-analytics --enable-linux-desktop
           flutter pub get
+          flutter analyze
           flutter test
+
+      - name: Tune Gradle memory limits for runner container
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > android/gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx1280m -XX:MaxMetaspaceSize=384m -XX:ReservedCodeCacheSize=192m
+          org.gradle.daemon=false
+          org.gradle.workers.max=2
+          org.gradle.parallel=false
+          kotlin.daemon.jvmargs=-Xmx512m
+          android.useAndroidX=true
+          android.newDsl=false
+          android.builtInKotlin=false
+          EOF
 
       - name: Build Android release APK & verify signature
         shell: bash

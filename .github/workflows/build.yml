@@ -1,0 +1,166 @@
+name: Build & Release Gitstore
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v[0-9]*'
+      - '[0-9]*.[0-9]*'
+  pull_request:
+    branches:
+      - main
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to build and publish as a GitHub Release (e.g. v0.2.0)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'release' && inputs.release_tag == '' }}
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: 'stable'
+          cache: true
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsqlite3-dev file
+
+      - name: Resolve version metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          DISPATCH_TAG="${{ inputs.release_tag }}"
+          if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+            RELEASE_TAG="${{ github.event.release.tag_name }}"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${DISPATCH_TAG}" ]; then
+            RELEASE_TAG="${DISPATCH_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG=""
+          fi
+          if [ -n "${RELEASE_TAG}" ]; then
+            VERSION_NAME="${RELEASE_TAG#v}"
+          else
+            VERSION_NAME="0.2.0-dev-${GITHUB_SHA::7}"
+          fi
+          VERSION_CODE="$(VERSION_NAME="$VERSION_NAME" python3 -c 'import re, os; m = re.findall(r"\d+", os.environ["VERSION_NAME"]); parts = [int(x) for x in (m + ["0","0","0"])[:3]]; print(max(1, parts[0]*10000 + parts[1]*100 + parts[2]))' 2>/dev/null || echo "${GITHUB_RUN_NUMBER}")"
+          {
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+            echo "GITSTORE_VERSION_NAME=${VERSION_NAME}"
+            echo "GITSTORE_VERSION_CODE=${VERSION_CODE}"
+          } >> "$GITHUB_ENV"
+          echo "Resolved RELEASE_TAG='${RELEASE_TAG}' VERSION_NAME='${VERSION_NAME}' VERSION_CODE='${VERSION_CODE}'"
+
+      - name: Configure optional Android release keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEYSTORE_USER}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ]; then
+            KS_PATH="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${KS_PATH}"
+            chmod 600 "${KS_PATH}"
+            {
+              echo "ANDROID_KEYSTORE_PATH=${KS_PATH}"
+              echo "ANDROID_KEYSTORE_USER=${ANDROID_KEYSTORE_USER}"
+              echo "ANDROID_KEYSTORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}"
+              echo "ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "Configured release signing keystore from secrets."
+          else
+            echo "Release keystore secrets not set; signing release APK with debug keystore."
+          fi
+
+      - name: Fetch dependencies, analyze & test
+        run: |
+          set -euo pipefail
+          flutter config --no-analytics --enable-linux-desktop
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build Android release APK & verify signature
+        run: |
+          set -euo pipefail
+          flutter build apk --release --build-name="${GITSTORE_VERSION_NAME}" --build-number="${GITSTORE_VERSION_CODE}"
+          rm -rf release
+          mkdir -p release
+          cp "build/app/outputs/flutter-apk/app-release.apk" "release/Gitstore-${GITSTORE_VERSION_NAME}.apk"
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "${APKSIGNER}"
+          "${APKSIGNER}" verify --verbose "release/Gitstore-${GITSTORE_VERSION_NAME}.apk"
+
+      - name: Build Linux release bundle & AppImage
+        run: |
+          set -euo pipefail
+          flutter build linux --release --build-name="${GITSTORE_VERSION_NAME}" --build-number="${GITSTORE_VERSION_CODE}"
+          chmod +x scripts/package_linux_appimage.sh
+          ./scripts/package_linux_appimage.sh "${GITSTORE_VERSION_NAME}" build/linux/x64/release/bundle release
+          (
+            cd release
+            sha256sum Gitstore-*.apk Gitstore-*.AppImage > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+          ls -lh release
+
+      - name: Cleanup keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitstore-${{ env.GITSTORE_VERSION_NAME }}
+          path: release/*
+
+      - name: Publish GitHub Release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release create "${RELEASE_TAG}" --title "Gitstore ${RELEASE_TAG}" --generate-notes
+          fi
+          gh release upload "${RELEASE_TAG}" release/* --clobber

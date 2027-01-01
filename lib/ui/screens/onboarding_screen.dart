@@ -38,7 +38,7 @@ class OnboardingScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Discover, install, verify, and update apps directly from your Gitea servers.',
+                    'Discover, install, verify, and update apps directly from Gitea, Forgejo, GitHub, and GitLab.',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                           color: scheme.onSurfaceVariant,
@@ -52,7 +52,7 @@ class OnboardingScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Add your first Gitea server',
+                            'Add your first Git source',
                             style: Theme.of(context).textTheme.titleMedium?.copyWith(
                                   fontWeight: FontWeight.w600,
                                 ),

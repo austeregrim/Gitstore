@@ -31,8 +31,9 @@ class DatabaseService {
       return databaseFactoryFfi.openDatabase(
         dbPath,
         options: OpenDatabaseOptions(
-          version: 1,
+          version: 2,
           onCreate: _onCreate,
+          onUpgrade: _onUpgrade,
         ),
       );
     }
@@ -40,8 +41,9 @@ class DatabaseService {
     final dbPath = p.join(dbDir, 'gitstore.db');
     return sqflite.openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
   }
 
@@ -51,8 +53,10 @@ class DatabaseService {
         id TEXT PRIMARY KEY,
         label TEXT NOT NULL,
         base_url TEXT NOT NULL,
+        provider TEXT NOT NULL DEFAULT 'gitea',
         allow_self_signed INTEGER NOT NULL DEFAULT 0,
         owner_filter TEXT NOT NULL DEFAULT '',
+        repo_filter TEXT NOT NULL DEFAULT '',
         topic_filter TEXT NOT NULL DEFAULT '',
         has_token INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
@@ -114,6 +118,31 @@ class DatabaseService {
         value TEXT NOT NULL
       )
     ''');
+    await db.execute('''
+      CREATE TABLE http_etags (
+        cache_key TEXT PRIMARY KEY,
+        etag TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute(
+        "ALTER TABLE servers ADD COLUMN provider TEXT NOT NULL DEFAULT 'gitea'",
+      );
+      await db.execute(
+        "ALTER TABLE servers ADD COLUMN repo_filter TEXT NOT NULL DEFAULT ''",
+      );
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS http_etags (
+          cache_key TEXT PRIMARY KEY,
+          etag TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+      ''');
+    }
   }
 
   // --- Servers ---
@@ -139,6 +168,7 @@ class DatabaseService {
       await txn.delete('cached_repos', where: 'server_id = ?', whereArgs: [serverId]);
       await txn.delete('cached_releases', where: 'server_id = ?', whereArgs: [serverId]);
       await txn.delete('cached_manifests', where: 'server_id = ?', whereArgs: [serverId]);
+      await txn.delete('http_etags', where: 'cache_key LIKE ?', whereArgs: ['$serverId::%']);
     });
   }
 
@@ -257,7 +287,33 @@ class DatabaseService {
       await txn.delete('cached_repos');
       await txn.delete('cached_releases');
       await txn.delete('cached_manifests');
+      await txn.delete('http_etags');
     });
+  }
+
+  // --- ETags ---
+  Future<String?> getEtag(String key) async {
+    final db = await database;
+    final rows = await db.query(
+      'http_etags',
+      where: 'cache_key = ?',
+      whereArgs: [key],
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['etag'] as String?;
+  }
+
+  Future<void> saveEtag(String key, String etag) async {
+    final db = await database;
+    await db.insert(
+      'http_etags',
+      {
+        'cache_key': key,
+        'etag': etag,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   // --- Installed Apps ---

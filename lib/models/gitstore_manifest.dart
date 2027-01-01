@@ -1,3 +1,5 @@
+import 'server_config.dart';
+
 class AndroidManifestConfig {
   final String? packageId;
   final String? assetPattern;
@@ -111,6 +113,8 @@ class GitstoreManifest {
     required String apiBaseUrl,
     required String repoFullName,
     required String defaultBranch,
+    ForgeProvider provider = ForgeProvider.gitea,
+    String? baseUrl,
   }) {
     final value = pathOrUrl?.trim();
     if (value == null || value.isEmpty) return null;
@@ -121,9 +125,22 @@ class GitstoreManifest {
     while (cleaned.startsWith('/')) {
       cleaned = cleaned.substring(1);
     }
-    final encodedPath =
-        cleaned.split('/').map(Uri.encodeComponent).join('/');
-    return '$apiBaseUrl/repos/$repoFullName/raw/$encodedPath?ref=${Uri.encodeQueryComponent(defaultBranch)}';
+    final encodedPath = cleaned.split('/').map(Uri.encodeComponent).join('/');
+    switch (provider) {
+      case ForgeProvider.github:
+        final host = Uri.tryParse(baseUrl ?? '')?.host.toLowerCase() ?? 'github.com';
+        if (host == 'github.com' || host == 'api.github.com' || host == 'www.github.com') {
+          return 'https://raw.githubusercontent.com/$repoFullName/${Uri.encodeComponent(defaultBranch)}/$encodedPath';
+        }
+        final trimmedBase = (baseUrl ?? '').replaceAll(RegExp(r'/+$'), '');
+        return '$trimmedBase/$repoFullName/raw/${Uri.encodeComponent(defaultBranch)}/$encodedPath';
+      case ForgeProvider.gitlab:
+        final projectId = Uri.encodeComponent(repoFullName);
+        final filePath = Uri.encodeComponent(cleaned);
+        return '$apiBaseUrl/projects/$projectId/repository/files/$filePath/raw?ref=${Uri.encodeQueryComponent(defaultBranch)}';
+      case ForgeProvider.gitea:
+        return '$apiBaseUrl/repos/$repoFullName/raw/$encodedPath?ref=${Uri.encodeQueryComponent(defaultBranch)}';
+    }
   }
 }
 

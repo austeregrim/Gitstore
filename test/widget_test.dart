@@ -15,8 +15,8 @@ void main() {
       ),
     );
     expect(find.text('Welcome to Gitstore'), findsOneWidget);
-    expect(find.text('Add your first Gitea server'), findsOneWidget);
-    expect(find.text('Add Server'), findsOneWidget);
+    expect(find.text('Add your first Git source'), findsOneWidget);
+    expect(find.text('Add Source'), findsOneWidget);
   });
 
   testWidgets('GitstoreApp shows loading indicator before initialization', (tester) async {

@@ -26,7 +26,7 @@ class SettingsScreen extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                existing == null ? 'Add Gitea Server' : 'Edit Server',
+                existing == null ? 'Add Git Source' : 'Edit Source',
                 style: Theme.of(ctx).textTheme.titleLarge,
               ),
               const SizedBox(height: 16),
@@ -53,7 +53,7 @@ class SettingsScreen extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text('Gitea Servers', style: Theme.of(context).textTheme.titleMedium),
+              Text('Git Sources', style: Theme.of(context).textTheme.titleMedium),
               const Spacer(),
               FilledButton.tonalIcon(
                 onPressed: () => _openServerSheet(context),
@@ -72,7 +72,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 title: Text(server.label),
                 subtitle: Text(
-                  '${server.hostDisplay}${server.hasToken ? ' • Token saved' : ''}${server.isInsecureHttp ? ' • HTTP' : ''}',
+                  '${server.provider.shortLabel} • ${server.scopeDisplay}${server.hasToken ? ' • Token saved' : ''}${server.isInsecureHttp ? ' • HTTP' : ''}',
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
