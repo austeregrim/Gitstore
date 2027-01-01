@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/asset_matcher.dart';
@@ -8,6 +7,7 @@ import '../../models/gitea_repo.dart';
 import '../../services/android_installer.dart';
 import '../../services/store_controller.dart';
 import '../widgets/app_widgets.dart';
+import '../widgets/gitstore_markdown.dart';
 
 class AppDetailScreen extends StatefulWidget {
   final StoreController controller;
@@ -446,7 +446,7 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(14),
-                    child: MarkdownBody(data: release.body),
+                    child: GitstoreMarkdown(data: release.body, entry: entry),
                   ),
                 ),
               ],
@@ -467,7 +467,7 @@ class _AppDetailScreenState extends State<AppDetailScreen> {
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                         child: _loadingReadme
                             ? const CircularProgressIndicator()
-                            : MarkdownBody(data: _readme ?? ''),
+                            : GitstoreMarkdown(data: _readme ?? '', entry: entry),
                       ),
                   ],
                 ),
