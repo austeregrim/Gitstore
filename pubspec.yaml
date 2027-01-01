@@ -1,0 +1,36 @@
+name: gitstore
+description: "Browse, install, verify, and update apps from self-hosted Gitea servers."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  sqflite: ^2.4.1
+  sqflite_common_ffi: ^2.3.4
+  sqlite3_flutter_libs: ^0.5.28
+  path: ^1.9.0
+  path_provider: ^2.1.5
+  crypto: ^3.0.6
+  archive: ^4.0.4
+  flutter_markdown_plus: ^1.0.3
+  dynamic_color: ^1.7.0
+  package_info_plus: ^8.3.0
+  url_launcher: ^6.3.1
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icons/gitstore_icon.png

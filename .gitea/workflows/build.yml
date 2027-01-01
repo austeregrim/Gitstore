@@ -1,0 +1,273 @@
+name: Build & Release Gitstore (Gitea)
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+      - '[0-9]*.[0-9]*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to build and publish as a Gitea Release (e.g. v0.1.0)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: gitea-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'release' && inputs.release_tag == '' }}
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install system build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+            SUDO="sudo"
+          fi
+          export DEBIAN_FRONTEND=noninteractive
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends \
+            curl git unzip xz-utils zip file python3 \
+            clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsqlite3-dev
+
+      - name: Bootstrap cached Flutter & Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          CI_CACHE="/opt/ci-cache"
+          if [ ! -d "$CI_CACHE" ] || [ ! -w "$CI_CACHE" ]; then
+            CI_CACHE="$HOME/.ci-cache"
+          fi
+          FLUTTER_DIR="${CI_CACHE}/flutter-${FLUTTER_VERSION}"
+          ANDROID_HOME="${CI_CACHE}/android-sdk"
+          GRADLE_USER_HOME="${CI_CACHE}/gradle"
+          PUB_CACHE="${CI_CACHE}/pub-cache"
+          mkdir -p "${ANDROID_HOME}/cmdline-tools" "${GRADLE_USER_HOME}" "${PUB_CACHE}"
+
+          if [ ! -x "${FLUTTER_DIR}/bin/flutter" ]; then
+            TMP_TAR="$(mktemp --suffix=.tar.xz)"
+            echo "Downloading Flutter ${FLUTTER_VERSION}..."
+            curl -fsSL -o "${TMP_TAR}" \
+              "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz"
+            rm -rf "${FLUTTER_DIR}"
+            mkdir -p "${FLUTTER_DIR}"
+            tar -xJf "${TMP_TAR}" -C "${FLUTTER_DIR}" --strip-components=1
+            rm -f "${TMP_TAR}"
+          fi
+
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            TMP_ZIP="$(mktemp --suffix=.zip)"
+            TMP_DIR="$(mktemp -d)"
+            echo "Downloading Android cmdline-tools..."
+            curl -fsSL -o "${TMP_ZIP}" \
+              "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip"
+            unzip -q -o "${TMP_ZIP}" -d "${TMP_DIR}"
+            rm -rf "${ANDROID_HOME}/cmdline-tools/latest"
+            mv "${TMP_DIR}/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest"
+            rm -rf "${TMP_ZIP}" "${TMP_DIR}"
+          fi
+
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+          PKGS=()
+          [ -d "${ANDROID_HOME}/platform-tools" ] || PKGS+=("platform-tools")
+          [ -d "${ANDROID_HOME}/platforms/android-36" ] || PKGS+=("platforms;android-36")
+          [ -d "${ANDROID_HOME}/build-tools/36.0.0" ] || PKGS+=("build-tools;36.0.0")
+          if [ ${#PKGS[@]} -gt 0 ]; then
+            "${SDKMANAGER}" "${PKGS[@]}"
+          fi
+
+          git config --global --add safe.directory "${FLUTTER_DIR}"
+          echo "${FLUTTER_DIR}/bin" >> "$GITHUB_PATH"
+          {
+            echo "CI_CACHE=${CI_CACHE}"
+            echo "ANDROID_HOME=${ANDROID_HOME}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_HOME}"
+            echo "GRADLE_USER_HOME=${GRADLE_USER_HOME}"
+            echo "PUB_CACHE=${PUB_CACHE}"
+            echo "GRADLE_OPTS=-Xmx1536m -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=2"
+          } >> "$GITHUB_ENV"
+
+      - name: Resolve version metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          DISPATCH_TAG="${{ inputs.release_tag }}"
+          if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+            RELEASE_TAG="${{ github.event.release.tag_name }}"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${DISPATCH_TAG}" ]; then
+            RELEASE_TAG="${DISPATCH_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG=""
+          fi
+          if [ -n "${RELEASE_TAG}" ]; then
+            VERSION_NAME="${RELEASE_TAG#v}"
+          else
+            VERSION_NAME="0.1.0-dev-${GITHUB_SHA::7}"
+          fi
+          VERSION_CODE="$(VERSION_NAME="$VERSION_NAME" python3 -c 'import re, os; m = re.findall(r"\d+", os.environ["VERSION_NAME"]); parts = [int(x) for x in (m + ["0","0","0"])[:3]]; print(max(1, parts[0]*10000 + parts[1]*100 + parts[2]))' 2>/dev/null || echo "${GITHUB_RUN_NUMBER}")"
+          {
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+            echo "GITSTORE_VERSION_NAME=${VERSION_NAME}"
+            echo "GITSTORE_VERSION_CODE=${VERSION_CODE}"
+          } >> "$GITHUB_ENV"
+          echo "Resolved RELEASE_TAG='${RELEASE_TAG}' VERSION_NAME='${VERSION_NAME}' VERSION_CODE='${VERSION_CODE}'"
+
+      - name: Configure optional Android release keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEYSTORE_USER}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ]; then
+            KS_PATH="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${KS_PATH}"
+            chmod 600 "${KS_PATH}"
+            {
+              echo "ANDROID_KEYSTORE_PATH=${KS_PATH}"
+              echo "ANDROID_KEYSTORE_USER=${ANDROID_KEYSTORE_USER}"
+              echo "ANDROID_KEYSTORE_PASSWORD=${ANDROID_KEYSTORE_PASSWORD}"
+              echo "ANDROID_KEY_PASSWORD=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+            echo "Configured release signing keystore from secrets."
+          else
+            echo "Release keystore secrets not set; signing release APK with debug keystore."
+          fi
+
+      - name: Fetch dependencies & run tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter config --no-analytics --enable-linux-desktop
+          flutter pub get
+          flutter test
+
+      - name: Build Android release APK & verify signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter build apk --release --build-name="${GITSTORE_VERSION_NAME}" --build-number="${GITSTORE_VERSION_CODE}"
+          rm -rf release
+          mkdir -p release
+          cp "build/app/outputs/flutter-apk/app-release.apk" "release/Gitstore-${GITSTORE_VERSION_NAME}.apk"
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "${APKSIGNER}"
+          "${APKSIGNER}" verify --verbose "release/Gitstore-${GITSTORE_VERSION_NAME}.apk"
+
+      - name: Build Linux release bundle & AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter build linux --release --build-name="${GITSTORE_VERSION_NAME}" --build-number="${GITSTORE_VERSION_CODE}"
+          chmod +x scripts/package_linux_appimage.sh
+          ./scripts/package_linux_appimage.sh "${GITSTORE_VERSION_NAME}" build/linux/x64/release/bundle release
+          (
+            cd release
+            sha256sum Gitstore-*.apk Gitstore-*.AppImage > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
+          ls -lh release
+
+      - name: Cleanup keystore
+        if: always()
+        shell: bash
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Publish Gitea Release
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_DIR: release
+          RELEASE_TITLE: Gitstore ${{ env.RELEASE_TAG }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
+          from pathlib import Path
+
+          api = (os.environ.get("GITHUB_API_URL") or (os.environ["GITHUB_SERVER_URL"].rstrip("/") + "/api/v1")).rstrip("/")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          title = os.environ.get("RELEASE_TITLE", tag)
+          token = os.environ["GITEA_TOKEN"]
+          asset_dir = Path(os.environ["ASSET_DIR"])
+
+          def req(method, url, body=None):
+              headers = {"Authorization": f"token {token}", "Accept": "application/json"}
+              data = None
+              if body is not None:
+                  headers["Content-Type"] = "application/json"
+                  data = json.dumps(body).encode("utf-8")
+              r = urllib.request.Request(url, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(r) as resp:
+                      raw = resp.read().decode("utf-8")
+                      return resp.status, (json.loads(raw) if raw else None)
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", errors="replace")
+
+          tag_q = urllib.parse.quote(tag, safe="")
+          status, data = req("GET", f"{api}/repos/{repo}/releases/tags/{tag_q}")
+          if status == 404:
+              status, data = req("POST", f"{api}/repos/{repo}/releases", {
+                  "tag_name": tag,
+                  "name": title,
+                  "draft": False,
+                  "prerelease": False,
+              })
+              if status not in (200, 201):
+                  sys.exit(f"Failed to create release {tag}: HTTP {status} {data}")
+          elif status != 200:
+              sys.exit(f"Failed to look up release {tag}: HTTP {status} {data}")
+
+          rel_id = data["id"]
+          status, assets = req("GET", f"{api}/repos/{repo}/releases/{rel_id}/assets")
+          existing = {a["name"]: a["id"] for a in assets} if status == 200 and isinstance(assets, list) else {}
+
+          files = sorted(p for p in asset_dir.iterdir() if p.is_file())
+          if not files:
+              sys.exit(f"No release assets found in {asset_dir}")
+
+          for path in files:
+              if path.name in existing:
+                  del_status, del_body = req("DELETE", f"{api}/repos/{repo}/releases/{rel_id}/assets/{existing[path.name]}")
+                  if del_status not in (200, 204):
+                      sys.exit(f"Failed to delete existing asset {path.name}: HTTP {del_status} {del_body}")
+              name_q = urllib.parse.quote(path.name, safe="")
+              upload_url = f"{api}/repos/{repo}/releases/{rel_id}/assets?name={name_q}"
+              print(f"Uploading {path.name} ({path.stat().st_size} bytes) to release {tag} (id={rel_id})...")
+              subprocess.run(
+                  ["curl", "-fsSL", "-X", "POST", "-H", f"Authorization: token {token}", "-F", f"attachment=@{path}", upload_url],
+                  check=True,
+              )
+          print(f"Published {len(files)} asset(s) to {repo} release {tag}.")
+          PY

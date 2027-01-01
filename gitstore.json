@@ -1,0 +1,14 @@
+{
+  "name": "Gitstore",
+  "summary": "Browse, install, verify, and update apps from self-hosted Gitea servers",
+  "icon": "assets/icons/gitstore_icon.png",
+  "categories": ["Utilities", "System"],
+  "android": {
+    "packageId": "com.austeregrim.gitstore"
+  },
+  "linux": {
+    "desktopName": "Gitstore",
+    "executable": "gitstore",
+    "categories": ["Utility", "System"]
+  }
+}
